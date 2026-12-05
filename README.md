@@ -1,10 +1,10 @@
-# i18n Jump
+# 🌐 i18n Jump
 
 [![VS Code](https://img.shields.io/badge/VS%20Code-%5E1.80-007ACC?logo=visualstudiocode&logoColor=white)](https://code.visualstudio.com/)
 [![License](https://img.shields.io/github/license/francyfrees/vscode-i18n-jump)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/francyfrees/vscode-i18n-jump)](https://github.com/francyfrees/vscode-i18n-jump/releases)
 
-给 **Vue / React / 原生 TypeScript / JavaScript** 里的 `t('...')` 等调用中的翻译键加三个能力：**悬停看文案、Cmd+点击定位词条、中文内联提示**。不依赖任何第三方扩展，也不绑定某一套 i18n 库；哪些函数里算翻译键可配置。
+一个 VS Code 扩展，让翻译键变回人话：**悬停看文案、`Cmd+点击` 跳词条、行尾常显中文**。前端 Vue / React 和后端 TS / JS 都认，不绑定 i18n 库，函数名和参数位置都能配。
 
 ![悬停查看翻译](https://cdn.jsdelivr.net/gh/francyfrees/vscode-i18n-jump@main/docs/hover.png)
 
@@ -12,176 +12,180 @@
 
 ![Cmd+点击定位词条](https://cdn.jsdelivr.net/gh/francyfrees/vscode-i18n-jump@main/docs/jump.png)
 
-## 功能
+## 💊 它解决什么
 
-| 能力 | 触发方式 | 效果 |
-| --- | --- | --- |
-| 悬停 | 鼠标停在 `t('...')` 上 | 按顺序列出所有已配置语言的文案；鼠标移到弹层上可用右上角自带的复制按钮 |
-| 跳转 | `Cmd + 点击` | 打开中文词条所在文件与行 |
-| 内联回显 | 默认开启，状态栏「i18n 中文」可切换 | 在 `t('...')` 后面显示中文，超过 15 字显示 `…` |
+项目上了 i18n 之后，代码里最先消失的是可读性：
 
-### 适用范围
+- 😱 **满屏都是 key**。页面、表格列、表单、错误码、菜单种子，字符串几乎全是 `xxx.yyy.zzz`。读代码看到的是 `field.iam.role.name`，不是「角色名称」；新同学想从页面结构里找关键词，只能靠猜和一个个搜。
+- 😨 **key 名高度相似**。`validation.required` 和 `validation.too_big.string`、`menu.codegen.table` 和 `field.codegen.table`，经常只差一个词；全局搜索一堆结果，改错、改重、拼错都很难当场发现。
+- 😰 **键散在多层**。前端 locale、shared 字段、服务端 error.json 各有一份；同一个键还可能有「完整键」和「去掉首段」两种存法，搜索得在几个文件之间来回跳。
+- 💀 **大量键没有 `t()`**。表格列的 `label` 由组件运行时翻译，错误码藏在 `def(...)` 的第三个参数，菜单和种子里的显示名直接入库。这些位置搜调用搜不到，只能对着字符串硬找。
 
-扩展对语言/框架没有假设，只认**调用里的字面量键**。默认认这几种写法（键都是第一个参数）：
+改一句文案、确认一个页面的展示、review 一处 diff，都要开两三个文件来回切；看着几乎一样的 key，还得逐字比对。项目越大，这种消耗越明显。
 
-| 写法 | 常见来源 |
+i18n Jump 把「键 → 文案」搬回编辑器：
+
+| 痛点 | 插件怎么解 |
 | --- | --- |
-| `t('a.b')` | vue-i18n、react-i18next、i18next |
-| `$t('a.b')` | vue-i18n 模板全局、`this.$t` |
-| `i18n.t('a.b')` | i18next 实例 |
-| `i18n.global.t('a.b')` | vue-i18n 组合式 API |
+| 满屏 key 读不懂 | 悬停列出各语言文案；内联把默认语言直接挂在 key 后面，代码重新能读 |
+| 相似 key 找不准 | 悬停显示完整 key 与文案，`Cmd + 点击` 直达词条，不靠肉眼比对 |
+| 键散在多层 | 三层词条合成一份索引，任意层写的 key 都能查 |
+| 没有 `t()` 的键 | 支持 `label` / `def` / `msg` / 种子等写法，按需配置 |
 
-识别的文件类型：`typescript`、`typescriptreact`、`javascript`、`javascriptreact`、`vue`。
+## ✨ 三个能力
 
-项目自己的包装函数在设置里加一条 `i18nJump.keyCalls` 就行，比如键放在第三个参数的 `def('A0400', 400, 'error.common.bad_request')`：
+| 能力 | 触发 | 效果 |
+| --- | --- | --- |
+| 悬停 | 鼠标停在键上 | 按顺序列出所有已配置语言的文案 |
+| 跳转 | `Cmd + 点击`（Windows / Linux 为 `Ctrl + 点击`） | 打开默认语言词条所在文件与行 |
+| 内联 | 默认开启，状态栏「i18n 中文」可切换 | 键后显示中文，超过 15 字截断 |
+
+## 🔗 全栈翻译链路
+
+词条源文件分三层，扩展合成一份索引：
+
+```
+apps/web/src/locales/{zh-CN,en-US}/*.json        页面、菜单、组件
+packages/shared/src/i18n/{lang}/modules/*.json   字段标签、校验消息
+apps/server/src/i18n/{lang}/*.json               服务端错误消息
+```
+
+一个键会在五个位置出现，扩展都能识别：
+
+| 位置 | 写法 | 识别方式 |
+| --- | --- | --- |
+| Web 调用 | `t('a.b')`、`$t('a.b')`、`i18n.global.t('a.b')` | `keyCalls`（默认已含） |
+| Web 对象属性 | `label: 'field.iam.role.name'` | `keyValues: true` |
+| shared 错误码 | `def('A0400', 400, 'error.common.bad_request')` | `keyCalls` 加 `def`，`arg: 2` |
+| 服务端 / e2e | `msg('validation.required')` | `keyCalls` 加 `msg`，`arg: 0` |
+| 种子 / 菜单 | `'menu.codegen.table'`、`'seed.*'` | `keyValues: true` |
+
+**三层词条共用一个索引**，所以前端写 `error.*` 也能跳到服务端词条。数据库行里的键没有源码字面量，扩展看不到；种子源码（`.ts`）可以。
+
+后端效果与前端一致：
+
+![悬停 def() 错误码](https://cdn.jsdelivr.net/gh/francyfrees/vscode-i18n-jump@main/docs/hover-server.png)
+
+![服务端校验消息内联](https://cdn.jsdelivr.net/gh/francyfrees/vscode-i18n-jump@main/docs/inline-server.png)
+
+![Cmd+点击跳到服务端词条](https://cdn.jsdelivr.net/gh/francyfrees/vscode-i18n-jump@main/docs/jump-server.png)
+
+### 🔄 一次请求
+
+```
+前端渲染：label / 表格列按键取文案                    ← 悬停可见
+前端校验失败：键 validation.required
+服务端抛错：def(...) / msg('...')，按语言翻译成 msg   ← 悬停可见
+响应 { code, msg } → 前端直接展示，不再翻译
+```
+
+翻译只发生在两处：**前端渲染时**、**服务端响应前**。扩展管的是写键的地方。
+
+## 📌 适用范围
+
+| 维度 | 支持情况 |
+| --- | --- |
+| 前端 | Vue / React / 原生 TypeScript / JavaScript |
+| 后端 | TypeScript / JavaScript，NestJS、Express、Bun、Deno 都行；只读源码，不运行 |
+| 词条 | JSON；目录、语言名、两种文件名约定可配，默认匹配本项目 |
+| 键 | 字符串字面量且带点号（`xx.xx.xx`），注释里的不算 |
+| 编辑器 | 仅 VS Code，没有 JetBrains 版本 |
+
+## 📥 安装
+
+1. 从 [Releases](https://github.com/francyfrees/vscode-i18n-jump/releases) 下载 `.vsix`，或 `./build.sh`；装完执行一次 **Developer: Reload Window**。
+2. 用 VS Code 打开仓库根目录。
+3. 悬停键看文案，`Cmd + 点击` 跳到词条。
+
+默认配置就是本项目的目录布局，不用改。换到别的项目通常只改两项：
+
+```jsonc
+{
+  "i18nJump.languages": ["zh-CN", "en-US"],
+  "i18nJump.localePaths": ["src/locales/{lang}", "locales/{lang}"]
+}
+```
+
+## 🎛️ 配置
+
+| 配置 | 默认值 | 说明 |
+| --- | --- | --- |
+| `i18nJump.languages` | `["zh-CN", "en-US"]` | 语言目录名，第一个是默认语言 |
+| `i18nJump.localePaths` | 本项目的 4 个目录（见下） | 词条目录，`{lang}` 替换成语言名 |
+| `i18nJump.inlineMaxLength` | `15` | 内联最多显示多少字，超出截断 |
+| `i18nJump.keyValues` | `false` | 按值识别对象属性上的键 |
+| `i18nJump.keyValueIgnoreProps` | `[]` | 这些属性上的字面量不当词条 |
+| `i18nJump.keyCalls` | `t` / `$t` / `i18n.t` / `i18n.global.t` | 键出现在哪些调用里 |
+
+### 🔌 调用与参数位置
+
+项目自己的包装函数加一条 `keyCalls`：
 
 ```jsonc
 "i18nJump.keyCalls": [
-  { "call": "def", "arg": 2 }
+  { "call": "t", "arg": 0 },
+  { "call": "$t", "arg": 0 },
+  { "call": "i18n.t", "arg": 0 },
+  { "call": "i18n.global.t", "arg": 0 },
+  { "call": "msg", "arg": 0 },   // msg('validation.required')
+  { "call": "def", "arg": 2 }    // def('A0400', 400, 'error.common.bad_request')
 ]
 ```
 
-`call` 是函数名（带点号也行，`i18n.global.t`、`n.global.t`、`this.$t` 都认），`arg` 是键来自第几个参数（从 0 开始，省略即 0），也可以只写函数名。数组**整体覆盖**默认值，不合并——要用默认的 `t` 等写法就得一起写进去，完整示例见下方「配置」。
+`call` 可带点号（`this.$t`、`n.global.t` 都认），`arg` 省略即 0。数组**整体覆盖**默认值，不合并。
 
-表格列、表单字段这类**对象属性**不经过函数调用，比如 `label: 'field.iam.user.name'`。打开 `i18nJump.keyValues` 后，代码里任何字符串字面量只要在词条里查得到就算命中（悬停、跳转、内联都生效）；默认关闭，避免把恰好同名的业务数据当词条。键必须是点分格式（`xx.xx.xx`）。
+### 🏷️ 按值识别
 
-`domain: 'wxoa.draft'` 这类值也可能恰好是词条键，把属性名写进 `i18nJump.keyValueIgnoreProps` 就不会被误译；带连字符的模板属性（`v-model`、`table-id`、`storage-key`）总是跳过。
+打开 `keyValues` 后，任何点分字符串只要在词条里查得到就算命中：`label: 'field.iam.role.name'`、种子里的 `'menu.codegen.table'`。默认关闭，避免把恰好同名的业务数据当词条。
 
-不支持的：非字面量键（`` t(`a.${x}`) ``）、不带点号的键（`t('save')`）、对象形式的调用（`formatMessage({ id: 'a.b' })`）；配置了 `arg` 时只认该参数里的**第一个**点分字符串，三元分支之类不算。
+误报把属性名加进 `keyValueIgnoreProps`，如 `domain`；`v-model`、`table-id` 这类带连字符的模板属性总是跳过。注释里的字符串不算。
 
-词条放在哪、有哪几种语言，全部由设置决定（见下方「配置」），所以不在上面列表里的语言目录结构也能用。
+### 📁 词条位置
 
-### 中文内联开关
-
-内联提示**默认开启**，两种切换方式（状态按工作区记住）：
-
-![在哪里切换中文内联](https://cdn.jsdelivr.net/gh/francyfrees/vscode-i18n-jump@main/docs/enable.png)
-
-- 点状态栏右下角的 **`◐ i18n 中文`**；
-- 或在命令面板（`Cmd+Shift+P`）执行 **`i18n: 切换翻译内联提示`**。
-
-保存任意 locale 文件后缓存自动失效并刷新内联提示。
-
-命令面板里还有 `i18n: 切换翻译内联提示`，可以自己绑快捷键：
-
-```jsonc
-{ "key": "cmd+alt+i", "command": "i18nJump.toggleInline" }
-```
-
-## 安装
-
-从 [Releases](https://github.com/francyfrees/vscode-i18n-jump/releases) 下载最新的 `.vsix`：
-
-```bash
-code --install-extension i18n-jump-*.vsix
-```
-
-或者从源码打包安装：
-
-```bash
-git clone https://github.com/francyfrees/vscode-i18n-jump.git
-cd vscode-i18n-jump
-./build.sh
-```
-
-只依赖 `zip` 与 `code` 命令，不需要联网。装完在 VS Code 执行一次 **Developer: Reload Window**。
-
-更新同理：改完 `extension.js` 或 `package.json` 里的 `version`，重新 `./build.sh`。
-
-卸载：扩展面板搜 `i18n Jump` → Uninstall。
-
-## 支持的词条位置
-
-按 `mergeLocaleFile`（`packages/shared/src/common/locale.ts`）的规则，扩展会同时查：
+默认查这四个目录（本项目的 `mergeLocaleFile` 规则），不配也能用：
 
 - `apps/web/src/locales/<lang>/`
 - `packages/shared/src/i18n/<lang>/`
 - `packages/shared/src/i18n/<lang>/modules/`
 - `apps/server/src/i18n/<lang>/`
 
-文件名带点（`agent.chat.json`）时存完整键；不带点（`common.json`）时去掉第一段。扩展两种都查，所以不需要记规则；同一个键两种存法都存在时**优先完整键**，避免 `menu.codegen.table` 和 `field.codegen.table` 这种不同模块的键串台。
+文件名带点（`agent.chat.json`）存完整键，不带点（`common.json`）去掉第一段。两种都查；同一键两种都有时**优先完整键**。
 
-例如：
+## 🔍 识别范围
 
-| 键 | 命中位置 |
-| --- | --- |
-| `common.action.signIn` | `apps/web/src/locales/zh-CN/common.json:18` |
-| `agent.chat.layout.resizeHint` | `apps/web/src/locales/zh-CN/agent.chat.json:406` |
-| `field.iam.role.name` | `packages/shared/src/i18n/zh-CN/modules/iam.role.json:5` |
-| `error.iam.grant_exceeds_own` | `apps/server/src/i18n/zh-CN/error.json:58` |
+| 写法 | 示例 | 支持 |
+| --- | --- | --- |
+| 默认调用 | `t('a.b')`、`$t('a.b')`、`i18n.t('a.b')`、`i18n.global.t('a.b')` | ✅ 开箱即用 |
+| 带点号的调用名 | `this.$t('a.b')`、`n.global.t('a.b')` | ✅ |
+| 包装函数 | `def('A0400', 400, 'error.common.bad_request')` | ✅ 配 `keyCalls`，`arg: 2` |
+| 服务端 / e2e | `msg('validation.required')` | ✅ 配 `keyCalls`，`arg: 0` |
+| 对象属性 | `label: 'field.iam.role.name'` | ✅ 配 `keyValues: true` |
+| 种子 / 菜单 | `'menu.codegen.table'` | ✅ 配 `keyValues: true` |
+| 模板字符串 | `` t(`a.${x}`) `` | ❌ 不解析 |
+| 无点号的键 | `t('save')` | ❌ 键必须带点 |
+| 对象参数 | `formatMessage({ id: 'a.b' })` | ❌ |
+| 跨行调用 | `def(\n  'A0400',\n  400,\n  'error.x'\n)` | ❌ 只解析单行 |
+| 数据库行 | 菜单、字典 `*_i18n` | ❌ 运行时没有源码字面量 |
 
-## 配置
+## 🚧 限制
 
-四个设置都在 VS Code 设置里搜 `i18n Jump` 修改。默认值就是本仓库的布局，**不配也能用**：
-
-语言数量不限，数组里有几个就查几个，悬停按顺序全部列出（上方截图里演示了 8 种）。
-
-```jsonc
-{
-  // 语言目录名，第一个是默认语言
-  "i18nJump.languages": ["zh-CN", "en-US"],
-
-  // 词条目录，{lang} 替换为语言名
-  "i18nJump.localePaths": [
-    "apps/web/src/locales/{lang}",
-    "packages/shared/src/i18n/{lang}",
-    "packages/shared/src/i18n/{lang}/modules",
-    "apps/server/src/i18n/{lang}"
-  ],
-
-  // 内联提示最多显示多少字
-  "i18nJump.inlineMaxLength": 15,
-
-  // 按值识别：label: 'field.x' 这类不经过调用的字符串也算（默认关闭）
-  "i18nJump.keyValues": false,
-
-  // 这些属性/变量名上的字面量不当词条
-  "i18nJump.keyValueIgnoreProps": ["domain"],
-
-  // 词条键出现在哪些调用里，arg 可省略（等于 0）
-  "i18nJump.keyCalls": [
-    { "call": "t", "arg": 0 },
-    { "call": "$t", "arg": 0 },
-    { "call": "i18n.t", "arg": 0 },
-    { "call": "i18n.global.t", "arg": 0 },
-    { "call": "msg", "arg": 0 },   // e2e 里的 msg('validation.required')
-    { "call": "def", "arg": 2 }    // 错误码 def('A0400', 400, 'error.common.bad_request')
-  ]
-}
-```
-
-换到别的项目只改前两项，包装函数不同再加 `keyCalls`：
-
-```jsonc
-{
-  "i18nJump.languages": ["zh-CN", "en"],
-  "i18nJump.localePaths": ["src/locales/{lang}", "locales/{lang}"]
-}
-```
-
-改了设置立即生效（缓存会清空并刷新内联提示），不用重载窗口。
-
-## 已知限制
-
-- 文件**命名约定**仍按本项目：文件名带点（`agent.chat.json`）时存完整键，不带点（`common.json`）时去掉第一段。扩展两种都试，但只要不是这两种约定就找不到；
-- 只解析单行内的调用，跨行书写（`def(\n  'A0400',\n  400,\n  'error.x'\n)`）不会命中；
-- 键至少包含一个点号，纯单词键（`t('save')`）不识别；
-- 打开 `keyValues` 后，与词条同名的业务数据（例如种子里的 `seed.*`）也会显示提示；不想看的属性名写进 `keyValueIgnoreProps`，注释里的字符串已排除；
+- 词条文件只支持上面两种命名约定，别的约定找不到；
 - 一条调用只认配置参数里的第一个点分字符串：`msg(ok ? 'a.b' : 'c.d')` 只命中 `a.b`；
+- `keyValues` 会把同名词条的业务数据也高亮，用 `keyValueIgnoreProps` 排除；
 - 多定义时固定跳默认语言（`languages` 的第一个）；
-- 内联提示落在右引号之后、`)` 之前：`t('key' 文案)`；
-- VS Code 扩展宿主只支持 CommonJS，因此文件顶部有一条 `eslint-disable` 注释，属于预期写法。
+- 内联提示落在右引号后：`t('key' 文案)`。
 
-## 项目结构
+## 🧑‍💻 开发
 
 ```
-tools/vscode-i18n-jump/
-├── extension.js   # 全部逻辑：解析、缓存、Hover / Definition / InlayHints
-├── package.json   # 扩展清单
-├── build.sh       # 打包 vsix 并安装
-└── docs/          # README 用图
+extension.js   # 解析、缓存、Hover / Definition / InlayHints
+package.json   # 扩展清单
+build.sh       # 打包 vsix 并安装
+docs/          # README 用图
 ```
 
-## License
+`./build.sh` 打包并安装，`./package.sh` 只打包。发布：打 `v*` tag 触发 GitHub Actions，构建 vsix 并附到 Release。
+
+## 📄 License
 
 [MIT](LICENSE) © 2026 mingliangqiang
