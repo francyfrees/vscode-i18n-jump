@@ -49,7 +49,8 @@
             "apps/web/src/locales/{lang}",
             "packages/shared/src/i18n/{lang}",
             "packages/shared/src/i18n/{lang}/modules",
-            "apps/server/src/i18n/{lang}"
+            "apps/server/src/i18n/{lang}",
+            "mobile/src/locales/{lang}"
           ],
           "markdownDescription": "词条文件所在目录，相对工作区根目录；`{lang}` 会替换成上面的语言名。扩展会读每个目录下的 `*.json`。"
         },

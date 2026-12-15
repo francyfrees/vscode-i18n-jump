@@ -142,14 +142,21 @@ apps/server/src/i18n/{lang}/*.json               服务端错误消息
 
 ### 📁 词条位置
 
-默认查这四个目录（本项目的 `mergeLocaleFile` 规则），不配也能用：
+默认查这五个目录（本项目的 `mergeLocaleFile` 规则），不配也能用：
 
 - `apps/web/src/locales/<lang>/`
 - `packages/shared/src/i18n/<lang>/`
 - `packages/shared/src/i18n/<lang>/modules/`
 - `apps/server/src/i18n/<lang>/`
+- `mobile/src/locales/<lang>/`
 
 文件名带点（`agent.chat.json`）存完整键，不带点（`common.json`）去掉第一段。两种都查；同一键两种都有时**优先完整键**。
+
+### 🗂️ 多项目与同名键
+
+monorepo 里多个子应用可能有同名但文案不同的键（例如 Web 和移动端各自的 `common.app.name`）。不需要额外配置：扩展会自动比较源码文件与词条文件的路径，优先取与源码共享目录前缀最长的词条，悬停、内联提示、跳转和 `keyValues` 都只使用当前项目的结果；没有更近的词条时再回退全部目录。公共词条目录（如 `packages/shared`）照常生效。
+
+同一目录集合内的查找优先级：带点文件的完整键 → 不带点文件的「文件名 + 叶子路径」；不带点文件的叶子路径保留为旧式根级键写法的兜底。
 
 ## 🔍 识别范围
 

@@ -12,6 +12,7 @@ const DEFAULTS = {
     'packages/shared/src/i18n/{lang}',
     'packages/shared/src/i18n/{lang}/modules',
     'apps/server/src/i18n/{lang}',
+    'mobile/src/locales/{lang}',
   ],
   inlineMaxLength: 15,
   // 键所在的调用：函数名 + 键是第几个参数（从 0 开始）。写成字符串等同于 arg 0。
@@ -144,7 +145,7 @@ function skipString(text, start) {
  * 键值写法：行内字符串字面量，只要在词条里查得到就算命中，覆盖 label: 'field.x'。
  * keyValueIgnoreProps 里的属性不认；带连字符的模板属性（v-model、table-id）直接跳过；注释不算。
  */
-function literalHits(text, { keyValues, keyValueIgnoreProps }) {
+function literalHits(text, { keyValues, keyValueIgnoreProps }, sourceFile) {
   if (!keyValues) return []
   const hits = []
   let i = 0
@@ -166,7 +167,12 @@ function literalHits(text, { keyValues, keyValueIgnoreProps }) {
     const value = text.slice(i + 1, close)
     const prop = contextOf(text, i)
     const allowed = !prop?.includes('-') && !keyValueIgnoreProps.includes(prop ?? '')
-    if (allowed && (ch !== '`' || !value.includes('${')) && KEY_SHAPE.test(value) && entriesFor(value).length) {
+    if (
+      allowed &&
+      (ch !== '`' || !value.includes('${')) &&
+      KEY_SHAPE.test(value) &&
+      entriesFor(value, sourceFile).length
+    ) {
       hits.push({ key: value, start: i, end: close + 1 })
     }
     i = close + 1
@@ -189,9 +195,9 @@ function contextOf(text, quoteAt) {
 }
 
 /** 一行里的全部命中：配置调用的参数优先，再补上键值写法，同一个字面量只留一条。 */
-function hitsInLine(text, { keyCalls, keyValues, keyValueIgnoreProps }) {
+function hitsInLine(text, { keyCalls, keyValues, keyValueIgnoreProps }, sourceFile) {
   const hits = findKeysInLine(text, keyCalls)
-  for (const hit of literalHits(text, { keyValues, keyValueIgnoreProps })) {
+  for (const hit of literalHits(text, { keyValues, keyValueIgnoreProps }, sourceFile)) {
     if (!hits.some((h) => h.start === hit.start && h.end === hit.end)) hits.push(hit)
   }
   return hits.sort((a, b) => a.start - b.start)
@@ -204,7 +210,11 @@ function hitsInLine(text, { keyCalls, keyValues, keyValueIgnoreProps }) {
 function keyAt(document, position) {
   const { keyCalls, keyValues, keyValueIgnoreProps } = settings()
   const line = document.lineAt(position.line).text
-  for (const hit of hitsInLine(line, { keyCalls, keyValues, keyValueIgnoreProps })) {
+  for (const hit of hitsInLine(
+    line,
+    { keyCalls, keyValues, keyValueIgnoreProps },
+    document.uri.fsPath,
+  )) {
     if (position.character >= hit.start && position.character <= hit.end) {
       return { key: hit.key, range: new vscode.Range(position.line, hit.start, position.line, hit.end) }
     }
@@ -212,9 +222,8 @@ function keyAt(document, position) {
   return null
 }
 
-/** 按设置展开的 (语言, 相对目录) 列表。 */
-function* localeFiles(root) {
-  const { languages, localePaths } = settings()
+/** 某个词条目录集合展开的 (语言, 相对文件) 列表；同一文件只读取一次。 */
+function* localeFiles(root, localePaths, languages) {
   const seen = new Set()
   for (const lang of languages)
     for (const template of localePaths) {
@@ -236,25 +245,43 @@ function* localeFiles(root) {
 }
 
 let index = null
+let candidateCache = new Map()
 let entryCache = new Map()
 
 /** 词条或设置变化后丢弃索引，下次查询时重建。 */
 function resetIndex() {
   index = null
+  candidateCache = new Map()
   entryCache = new Map()
 }
 
+/** 相对工作区路径，统一用 /；不在工作区内返回空串。 */
+function relativePath(root, file) {
+  if (!file) return ''
+  const rel = path.relative(root, file).split(path.sep).join('/')
+  return rel && !rel.startsWith('..') && !path.isAbsolute(rel) ? rel : ''
+}
+
+/** 词条文件与源码文件共享的路径段数；多项目同名键靠它识别所属子项目。 */
+function sharedPrefix(rel, sourceRel) {
+  const a = rel.split('/')
+  const b = sourceRel.split('/')
+  let n = 0
+  while (n < a.length && n < b.length && a[n] === b[n]) n++
+  return n
+}
+
 /**
- * 两份索引：exact 存叶子路径本身（文件名带点的词条文件存完整键），
- * prefixed 存「文件名 + 叶子路径」（文件名不带点时键去掉第一段）。
- * 查键先看 exact，找不到才退回 prefixed，避免不同模块的同名键串台。
+ * 全局词条索引。exact 是带点文件的完整键；prefixed 是不带点命名空间文件的
+ * 「文件名 + 叶子路径」；legacy 是不带点文件的叶子路径，留给旧版实际命中的根级键写法兜底。
  */
 function getIndex() {
   if (index) return index
-  index = { exact: new Map(), prefixed: new Map() }
+  index = { exact: new Map(), prefixed: new Map(), legacy: new Map() }
   const root = rootOf()
   if (!root) return index
-  for (const rel of localeFiles(root)) {
+  const { languages, localePaths } = settings()
+  for (const rel of localeFiles(root, localePaths, languages)) {
     let text
     try {
       text = fs.readFileSync(path.join(root, rel), 'utf8')
@@ -265,8 +292,11 @@ function getIndex() {
     const fullKeyFile = base.includes('.')
     const entry = (leaf) => ({ file: path.join(root, rel), line: leaf.line, value: leaf.value, rel })
     for (const leaf of leaves(text)) {
-      addEntry(index.exact, leaf.path, entry(leaf))
-      if (!fullKeyFile) addEntry(index.prefixed, `${base}.${leaf.path}`, entry(leaf))
+      if (fullKeyFile) addEntry(index.exact, leaf.path, entry(leaf))
+      else {
+        addEntry(index.prefixed, `${base}.${leaf.path}`, entry(leaf))
+        addEntry(index.legacy, leaf.path, entry(leaf))
+      }
     }
   }
   return index
@@ -278,15 +308,75 @@ function addEntry(map, key, entry) {
   map.set(key, list)
 }
 
-/** 键对应的词条：完整键优先，其次按「不带点文件名 + 去掉第一段的键」查。 */
-function entriesFor(key) {
-  const cached = entryCache.get(key)
+/** 一个键在所有词条目录里的候选，带匹配类别；同一键多种类别都有时按类别定优先级。 */
+function candidatesFor(key) {
+  const cached = candidateCache.get(key)
   if (cached) return cached
   const idx = getIndex()
-  const exact = idx.exact.get(key)
-  const entries = exact?.length ? exact : (idx.prefixed.get(key) ?? [])
-  entryCache.set(key, entries)
+  const candidates = []
+  const add = (kind, entries) => {
+    for (const entry of entries ?? []) candidates.push({ ...entry, kind })
+  }
+  add('exact', idx.exact.get(key))
+  add('prefixed', idx.prefixed.get(key))
+  add('legacy', idx.legacy.get(key))
+  candidateCache.set(key, candidates)
+  return candidates
+}
+
+const KIND_ORDER = ['exact', 'prefixed', 'legacy']
+
+/**
+ * 源码文件对应的词条：先按与源码路径共享的目录段数选最近的子项目；
+ * 同一项目内按完整键 → 命名空间前缀键 → 叶子键兜底取匹配类别。
+ * 悬停、内联提示、跳转与 keyValues 都走这里，避免 Web / Mobile / shared 同名键串台。
+ */
+function entriesFor(key, sourceFile) {
+  const cacheKey = `${sourceFile ?? ''}\u0000${key}`
+  const cached = entryCache.get(cacheKey)
+  if (cached) return cached
+  const candidates = candidatesFor(key)
+  let entries = []
+  if (candidates.length) {
+    const root = rootOf()
+    const sourceRel = relativePath(root, sourceFile)
+    let pool = candidates
+    if (sourceRel) {
+      const scored = candidates.map((entry) => ({
+        entry,
+        score: sharedPrefix(entry.rel, sourceRel),
+      }))
+      const best = Math.max(...scored.map((item) => item.score))
+      if (best > 0) pool = scored.filter((item) => item.score === best).map((item) => item.entry)
+    }
+    for (const kind of KIND_ORDER) {
+      const matched = pool.filter((entry) => entry.kind === kind)
+      if (matched.length) {
+        entries = matched.map(({ kind: _kind, ...entry }) => entry)
+        break
+      }
+    }
+  }
+  entryCache.set(cacheKey, entries)
   return entries
+}
+
+/** 按设置的语言顺序取第一条：默认语言（第一个）优先。 */
+function preferred(key, sourceFile) {
+  const entries = entriesFor(key, sourceFile)
+  const first = settings().languages[0]
+  return entries.find((e) => e.rel.includes(`/${first}/`)) ?? entries[0]
+}
+
+/** 同一词条文件同一行只保留一条，避免同一作用域里重复配置目录时重复渲染。 */
+function uniqueEntries(entries) {
+  const seen = new Set()
+  return entries.filter((entry) => {
+    const key = `${entry.rel}:${entry.line}`
+    if (seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
 }
 
 /** 逐行维护键栈，产出每个叶子键的路径、行号与值。 */
@@ -324,13 +414,6 @@ function label(rel) {
   return settings().languages.find((l) => rel.includes(`/${l}/`)) ?? ''
 }
 
-/** 按设置的语言顺序取第一条：默认语言（第一个）优先。 */
-function preferred(key) {
-  const entries = entriesFor(key)
-  const first = settings().languages[0]
-  return entries.find((e) => e.rel.includes(`/${first}/`)) ?? entries[0]
-}
-
 function activate(context) {
   const selector = [
     { language: 'typescript' },
@@ -366,7 +449,7 @@ function activate(context) {
       provideHover(document, position) {
         const hit = keyAt(document, position)
         if (!hit) return
-        const entries = entriesFor(hit.key)
+        const entries = uniqueEntries(entriesFor(hit.key, document.uri.fsPath))
         const md = new vscode.MarkdownString()
         md.appendMarkdown(`**${hit.key}**\n\n`)
         if (!entries.length) md.appendMarkdown('_没有找到对应词条_')
@@ -379,7 +462,7 @@ function activate(context) {
       provideDefinition(document, position) {
         const hit = keyAt(document, position)
         if (!hit) return
-        const target = preferred(hit.key)
+        const target = preferred(hit.key, document.uri.fsPath)
         if (!target) return
         return new vscode.Location(
           vscode.Uri.file(target.file),
@@ -393,11 +476,12 @@ function activate(context) {
       provideInlayHints(document, range) {
         if (!inline) return []
         const { inlineMaxLength: max, keyCalls, keyValues, keyValueIgnoreProps } = settings()
+        const sourceFile = document.uri.fsPath
         const hints = []
         for (let line = range.start.line; line <= range.end.line; line++) {
           const text = document.lineAt(line).text
-          for (const hit of hitsInLine(text, { keyCalls, keyValues, keyValueIgnoreProps })) {
-            const entry = preferred(hit.key)
+          for (const hit of hitsInLine(text, { keyCalls, keyValues, keyValueIgnoreProps }, sourceFile)) {
+            const entry = preferred(hit.key, sourceFile)
             if (!entry || typeof entry.value !== 'string') continue
             const value = entry.value.length > max ? `${entry.value.slice(0, max)}…` : entry.value
             const hint = new vscode.InlayHint(new vscode.Position(line, hit.end), value)
